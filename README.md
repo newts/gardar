@@ -14,7 +14,7 @@ Garmin Varia rear radar (eRTL615 / RTL515 family) → M5StickC Plus, over BLE, i
 ```sh
 # firmware (from circuitpython.org, board id m5stack_stick_c_plus)
 esptool --chip esp32 -p /dev/ttyUSB0 erase_flash
-esptool --chip esp32 -p /dev/ttyUSB0 -b 115200 write_flash -z 0x0 adafruit-circuitpython-m5stack_stick_c_plus-en_US-10.3.2.bin
+esptool --chip esp32 -p /dev/ttyUSB0 -b 115200 write_flash -z 0x0 adafruit-circuitpython-m5stack_stick_c_plus-en_US-10.0.3.bin
 
 # code
 python3 cpput.py /dev/ttyUSB0 code.py --watch 60
@@ -36,6 +36,9 @@ Their low nibble is always `2` and the high nibble cycles (`C 1 5 A F 3 8 …`).
 | 10.3.2 | on  | 14 (~2 s), twice | Safe mode: "Hard fault: memory access or instruction error" |
 | 10.3.2 | off | 41 (~10 s) | Safe mode: "Internal watchdog timer expired" |
 | 9.2.9  | n/a | n/a | No `_bleio` in this board's 9.x build, so it can't run |
+| 10.0.3 | on  | none (all services discovered) | `MemoryError('Nimble out of memory')` during service discovery, every connect |
+| 10.0.3 | on  | **287+ (~75 s), no failure** | Works with `DUMP_ALL_SERVICES = False` (discover only the radar service) |
 
-Next: test 10.0.3 and 11.0.0-alpha.1 to see whether this is a regression or already fixed,
-then file an issue at github.com/adafruit/circuitpython/issues.
+**Working setup:** CircuitPython **10.0.3** with `DUMP_ALL_SERVICES = False` (now the default).
+NimBLE appears to run short of memory when all six of the radar's services are discovered.
+Not yet tested: whether the same change fixes 10.3.2.

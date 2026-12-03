@@ -30,7 +30,7 @@ TARGET_ADDRESS = None      # e.g. "D4:1A:2B:3C:4D:5E" once you know it (skips na
 SCAN_SECONDS = 15
 MIN_RSSI = -95
 PAIR = False               # set True if the radar refuses to send notifications unpaired
-DUMP_ALL_SERVICES = True   # print every service/characteristic on connect (first-contact info)
+DUMP_ALL_SERVICES = False  # print every service/characteristic on connect (first-contact info)
 PRINT_RAW = True           # print raw hex of every notification
 LIST_SCAN_DEVICES = True   # print every named device seen while scanning
 
