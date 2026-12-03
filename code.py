@@ -48,8 +48,8 @@ MAX_CARS = 8               # car-count slots on screen
 
 # Buzzer (board.SPEAKER on the M5StickC Plus)
 USE_BUZZER = True
-BEEP_M = 5                 # beep when any car comes within this many metres
-BEEP_RESET_M = 7           # ...and re-arm for that car once it is back beyond this
+BEEP_M = 8                 # beep when a car is closer than this (radar rarely reports < 6 m)
+BEEP_RESET_M = 12          # ...and re-arm for that car once it is back beyond this
 BEEP_HZ = 2700
 BEEP_PATTERN = (80, 60, 80, 60, 80)   # ms on, off, on, off, on
 
