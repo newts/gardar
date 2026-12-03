@@ -175,10 +175,11 @@ def subscribe(conn):
     return subs
 
 
-GREY, GREEN, YELLOW, RED, WHITE = 0x808080, 0x00FF00, 0xFFD000, 0xFF2020, 0xFFFFFF
+COLOR = 0xFFD000           # everything is drawn in this one colour (monochrome yellow)
+GREY = GREEN = YELLOW = RED = WHITE = COLOR
 
 
-DIM = 0x202020
+DIM = 0x000000             # empty car slots: same as the background, so hidden
 
 
 class Screen:
@@ -221,10 +222,6 @@ class Screen:
             self.bar_top = cy + 14 + 6
             self.bar_bottom = H - 2 * gh - 6
             self.bar_h = self.bar_bottom - self.bar_top
-            bg = displayio.Palette(1)
-            bg[0] = DIM
-            root.append(vectorio.Rectangle(pixel_shader=bg, width=W - 4, height=self.bar_h,
-                                           x=2, y=self.bar_top))
             self.fill_pal = displayio.Palette(1)
             self.fill_pal[0] = GREEN
             self.fill = vectorio.Rectangle(pixel_shader=self.fill_pal, width=W - 4, height=1,
