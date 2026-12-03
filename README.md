@@ -17,7 +17,7 @@ esptool --chip esp32 -p /dev/ttyUSB0 erase_flash
 esptool --chip esp32 -p /dev/ttyUSB0 -b 115200 write_flash -z 0x0 adafruit-circuitpython-m5stack_stick_c_plus-en_US-10.0.3.bin
 
 # code
-python3 cpput.py /dev/ttyUSB0 code.py --watch 60
+python3 cpput.py /dev/ttyUSB0 code.py --soft --watch 60   # --soft: reload without hard reset; radar reconnects without a power cycle
 ```
 
 Flash at 115200. In testing, writes at 460800 failed without reporting an error.
@@ -42,3 +42,13 @@ Their low nibble is always `2` and the high nibble cycles (`C 1 5 A F 3 8 …`).
 **Working setup:** CircuitPython **10.0.3** with `DUMP_ALL_SERVICES = False` (now the default).
 NimBLE appears to run short of memory when all six of the radar's services are discovered.
 Not yet tested: whether the same change fixes 10.3.2.
+
+**Display and buzzer:** the screen shows the nearest distance, one lit slot per tracked
+vehicle, and a speed bar that fills with the highest approach speed. The buzzer (G2,
+`board.SPEAKER`) gives three pips when a vehicle comes closer than `BEEP_M` (8 m), and re-arms
+once that vehicle is beyond `BEEP_RESET_M` (12 m) or drops off the radar.
+
+The radar never reported a walking person closer than 6 m, which is why the beep is at 8 m
+and not 5 m. Indoors the distances are unreliable: it reported 10–13 m in a room only
+5–6 m long, probably from reflections. Test distances outdoors. With the threshold
+temporarily at 12 m, the beep fired once per indoor approach as expected.

@@ -25,6 +25,9 @@ def raw_exec(s, code):
 def main():
     args = sys.argv[1:]
     watch = 30
+    soft = "--soft" in args
+    if soft:
+        args.remove("--soft")
     if "--watch" in args:
         i = args.index("--watch"); watch = float(args[i + 1]); del args[i:i + 2]
     port, local = args[0], args[1]
@@ -56,8 +59,12 @@ def main():
 
     s.write(b"\x02")                       # leave raw REPL
     time.sleep(0.2)
-    print("---- hard reset, serial output for %gs ----" % watch)
-    s.rts = True; time.sleep(0.1); s.rts = False   # EN low pulse (ESP32 auto-reset circuit)
+    if soft:
+        print("---- soft reload, serial output for %gs ----" % watch)
+        s.write(b"\x04")                   # Ctrl-D in the normal REPL: reload code.py
+    else:
+        print("---- hard reset, serial output for %gs ----" % watch)
+        s.rts = True; time.sleep(0.1); s.rts = False   # EN low pulse (ESP32 auto-reset circuit)
     end = time.time() + watch
     while time.time() < end:
         chunk = s.read(s.in_waiting or 1)
