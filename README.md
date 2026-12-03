@@ -1,0 +1,41 @@
+# gardar
+
+Garmin Varia rear radar (eRTL615 / RTL515 family) → M5StickC Plus, over BLE, in CircuitPython.
+
+- `code.py`: connects to the radar using the built-in `_bleio` module, subscribes to the radar
+  service (`6A4E3200-…`), decodes the vehicle packets, and shows the nearest vehicle on the display
+  as well as on the serial console.
+- `cpput.py`: copies a file to a CircuitPython board that has no CIRCUITPY USB drive (the
+  M5StickC Plus is an original ESP32 with a USB-serial chip). It writes the file over the raw REPL,
+  hard-resets the board, and streams the serial output.
+
+## Setup
+
+```sh
+# firmware (from circuitpython.org, board id m5stack_stick_c_plus)
+esptool --chip esp32 -p /dev/ttyUSB0 erase_flash
+esptool --chip esp32 -p /dev/ttyUSB0 -b 115200 write_flash -z 0x0 adafruit-circuitpython-m5stack_stick_c_plus-en_US-10.3.2.bin
+
+# code
+python3 cpput.py /dev/ttyUSB0 code.py --watch 60
+```
+
+Flash at 115200. In testing, writes at 460800 failed without reporting an error.
+Needs `esptool` and `pyserial`.
+
+## Status (2026-12-02)
+
+The radar side works. The board finds `eRTL615:02993`, connects, finds the radar service, and
+subscribes to `6A4E3203-…`. All packets received so far were one byte long, meaning no vehicles.
+Their low nibble is always `2` and the high nibble cycles (`C 1 5 A F 3 8 …`).
+
+**CircuitPython crashes while receiving notifications:**
+
+| Firmware | Display | Packets before failure | Failure |
+|---|---|---|---|
+| 10.3.2 | on  | 14 (~2 s), twice | Safe mode: "Hard fault: memory access or instruction error" |
+| 10.3.2 | off | 41 (~10 s) | Safe mode: "Internal watchdog timer expired" |
+| 9.2.9  | n/a | n/a | No `_bleio` in this board's 9.x build, so it can't run |
+
+Next: test 10.0.3 and 11.0.0-alpha.1 to see whether this is a regression or already fixed,
+then file an issue at github.com/adafruit/circuitpython/issues.
