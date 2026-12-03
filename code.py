@@ -21,8 +21,13 @@ try:
     import board
     import displayio
     import terminalio
+    import vectorio
 except ImportError:
     board = None
+try:
+    import pwmio
+except ImportError:
+    pwmio = None
 
 # ----------------------------------------------------------------- settings --
 NAME_PREFIXES = ("RTL", "eRTL", "ERTL", "Varia", "RearVue")
@@ -38,6 +43,15 @@ LIST_SCAN_DEVICES = True   # print every named device seen while scanning
 USE_DISPLAY = True
 CLOSE_M = 20               # nearest car closer than this -> red
 FAST_KMH = 50              # or radar speed above this -> red
+SPEED_BAR_MAX_KMH = 80     # speed bar is full at this approach speed
+MAX_CARS = 8               # car-count slots on screen
+
+# Buzzer (board.SPEAKER on the M5StickC Plus)
+USE_BUZZER = True
+BEEP_M = 5                 # beep when any car comes within this many metres
+BEEP_RESET_M = 7           # ...and re-arm for that car once it is back beyond this
+BEEP_HZ = 2700
+BEEP_PATTERN = (80, 60, 80, 60, 80)   # ms on, off, on, off, on
 
 RADAR_SERVICE = _bleio.UUID("6A4E3200-667B-11E3-949A-0800200C9A66")
 # Characteristics that carry vehicle data. 3203 is the known one; 3204 is
@@ -164,9 +178,12 @@ def subscribe(conn):
 GREY, GREEN, YELLOW, RED, WHITE = 0x808080, 0x00FF00, 0xFFD000, 0xFF2020, 0xFFFFFF
 
 
+DIM = 0x202020
+
+
 class Screen:
-    """Three text lines drawn with the built-in font; no libraries needed.
-    status (small) / distance (huge) / speed (small)."""
+    """Portrait layout, built-in font + vectorio rectangles; no libraries needed.
+    status text / nearest distance (big) / car-count slots / speed bar / speed text."""
 
     def __init__(self):
         self.ok = False
@@ -177,11 +194,44 @@ class Screen:
             self.font = terminalio.FONT
             self.gw, self.gh = self.font.get_bounding_box()[:2]
             disp = board.DISPLAY
+            W, H = disp.width, disp.height
+            gw, gh = self.gw, self.gh
             root = displayio.Group()
-            self.status = self._line(root, 10, 2, 4, 2)
-            self.dist = self._line(root, 3, 6, 4, 26)
-            self.unit = self._line(root, 1, 2, 4 + 3 * self.gw * 6 + 4, 26 + self.gh * 6 - self.gh * 2 - 4)
-            self.speed = self._line(root, 10, 2, 4, 26 + self.gh * 6 + 4)
+
+            # text: status at top, big distance, speed at the bottom
+            self.status = self._line(root, 10, 2, 2, 2)
+            dy = 2 + 2 * gh + 4
+            self.dist = self._line(root, 3, 5, 2, dy)
+            self.unit = self._line(root, 1, 2, 2 + 3 * gw * 5 + 4, dy + 5 * gh - 2 * gh)
+            self.speed = self._line(root, 10, 2, 2, H - 2 * gh - 2)
+
+            # car-count slots
+            cy = dy + 5 * gh + 6
+            gap = 3
+            sw = (W - 4 - gap * (MAX_CARS - 1)) // MAX_CARS
+            self.slots = []
+            for i in range(MAX_CARS):
+                pal = displayio.Palette(1)
+                pal[0] = DIM
+                root.append(vectorio.Rectangle(pixel_shader=pal, width=sw, height=14,
+                                               x=2 + i * (sw + gap), y=cy))
+                self.slots.append(pal)
+
+            # speed bar: dim frame with a fill that grows up from the bottom
+            self.bar_top = cy + 14 + 6
+            self.bar_bottom = H - 2 * gh - 6
+            self.bar_h = self.bar_bottom - self.bar_top
+            bg = displayio.Palette(1)
+            bg[0] = DIM
+            root.append(vectorio.Rectangle(pixel_shader=bg, width=W - 4, height=self.bar_h,
+                                           x=2, y=self.bar_top))
+            self.fill_pal = displayio.Palette(1)
+            self.fill_pal[0] = GREEN
+            self.fill = vectorio.Rectangle(pixel_shader=self.fill_pal, width=W - 4, height=1,
+                                           x=2, y=self.bar_bottom - 1)
+            root.append(self.fill)
+            self.fill_level = None
+
             disp.root_group = root
             self.ok = True
             self.show_status("START", GREY)
@@ -214,6 +264,21 @@ class Screen:
             g = self.font.get_glyph(ord(c)) or self.font.get_glyph(ord("?"))
             tg[i] = g.tile_index
 
+    def _cars(self, count, color):
+        for i, pal in enumerate(self.slots):
+            pal[0] = color if i < count else DIM
+
+    def _bar(self, kmh, color):
+        level = max(0, min(self.bar_h, kmh * self.bar_h // SPEED_BAR_MAX_KMH))
+        self.fill_pal[0] = color
+        if level == self.fill_level:
+            return
+        self.fill_level = level
+        h = max(1, level)
+        self.fill.height = h
+        self.fill.y = self.bar_bottom - h
+        self.fill.hidden = level == 0
+
     def show_status(self, text, color=GREY):
         if not self.ok:
             return
@@ -221,6 +286,8 @@ class Screen:
         self._set(self.dist, "", color)
         self._set(self.unit, "", color)
         self._set(self.speed, "", color)
+        self._cars(0, DIM)
+        self._bar(0, GREEN)
 
     def show_clear(self):
         if not self.ok:
@@ -229,19 +296,74 @@ class Screen:
         self._set(self.dist, "---", GREEN)
         self._set(self.unit, "", GREEN)
         self._set(self.speed, "", GREEN)
+        self._cars(0, DIM)
+        self._bar(0, GREEN)
 
-    def show_vehicle(self, count, dist, spd):
+    def show_vehicles(self, count, nearest_m, top_kmh):
         if not self.ok:
             return
-        color = RED if (dist < CLOSE_M or spd > FAST_KMH) else YELLOW
+        color = RED if (nearest_m < CLOSE_M or top_kmh > FAST_KMH) else YELLOW
         self._set(self.status, "{} CAR{}".format(count, "" if count == 1 else "S"), color)
-        self._set(self.dist, "{:3d}".format(dist), color)
+        self._set(self.dist, "{:3d}".format(nearest_m), color)
         self._set(self.unit, "m", color)
-        self._set(self.speed, "{} km/h".format(spd), color)
+        self._set(self.speed, "{} km/h".format(top_kmh), color)
+        self._cars(count, color)
+        if top_kmh > FAST_KMH:
+            bar_color = RED
+        elif top_kmh > FAST_KMH // 2:
+            bar_color = YELLOW
+        else:
+            bar_color = GREEN
+        self._bar(top_kmh, bar_color)
+
+
+class Beeper:
+    """Non-blocking beep patterns on the passive buzzer; call tick() often."""
+
+    def __init__(self):
+        self.pwm = None
+        self.steps = ()
+        self.i = 0
+        self.until = 0
+        if not USE_BUZZER or board is None or pwmio is None or not hasattr(board, "SPEAKER"):
+            return
+        try:
+            self.pwm = pwmio.PWMOut(board.SPEAKER, frequency=BEEP_HZ, duty_cycle=0)
+        except Exception as e:
+            print("buzzer init failed:", repr(e))
+
+    def _apply(self):
+        on = self.i % 2 == 0
+        self.pwm.duty_cycle = 32768 if on else 0
+        self.until = now_ms() + self.steps[self.i]
+
+    def beep(self, pattern=BEEP_PATTERN):
+        if self.pwm is None:
+            return
+        self.steps = pattern
+        self.i = 0
+        self._apply()
+
+    def tick(self):
+        if self.pwm is None or not self.steps or now_ms() < self.until:
+            return
+        self.i += 1
+        if self.i >= len(self.steps):
+            self.steps = ()
+            self.pwm.duty_cycle = 0
+        else:
+            self._apply()
+
+    def off(self):
+        if self.pwm is not None:
+            self.steps = ()
+            self.pwm.duty_cycle = 0
 
 
 screen = Screen()
+beeper = Beeper()
 tracks = {}   # threat id -> (distance m, time ms)
+beeped = set()   # threat ids that already triggered the close beep
 
 
 def handle_radar(pkt, t_ms):
@@ -261,6 +383,8 @@ def handle_radar(pkt, t_ms):
         screen.show_clear()
     present = set()
     nearest = None
+    top_kmh = 0
+    close_now = False
     for k in range(nveh):
         tid = pkt[1 + 3 * k]
         dist = pkt[2 + 3 * k]
@@ -268,6 +392,13 @@ def handle_radar(pkt, t_ms):
         present.add(tid)
         if nearest is None or dist < nearest[0]:
             nearest = (dist, spd)
+        if spd > top_kmh:
+            top_kmh = spd
+        if dist < BEEP_M and tid not in beeped:
+            beeped.add(tid)
+            close_now = True
+        elif dist > BEEP_RESET_M:
+            beeped.discard(tid)
         est = ""
         prev = tracks.get(tid)
         if prev is not None:
@@ -282,8 +413,14 @@ def handle_radar(pkt, t_ms):
     for tid in list(tracks):
         if tid not in present:
             del tracks[tid]
+    for tid in list(beeped):
+        if tid not in present:
+            beeped.discard(tid)
+    if close_now:
+        print("            ** within {} m -- beep".format(BEEP_M))
+        beeper.beep()
     if nearest is not None:
-        screen.show_vehicle(nveh, nearest[0], nearest[1])
+        screen.show_vehicles(nveh, nearest[0], top_kmh)
 
 
 def run_connection(address):
@@ -329,8 +466,10 @@ def run_connection(address):
                 print("(no notifications for 10 s -- radar may need PAIR=True, or another "
                       "device (phone/head unit) may be holding the data connection)")
                 warned = True
+            beeper.tick()
             time.sleep(0.005)
         print("Disconnected.")
+        beeper.off()
         screen.show_status("LOST LINK", RED)
     finally:
         if conn.connected:
@@ -338,6 +477,9 @@ def run_connection(address):
 
 
 def main():
+    beeper.beep((60,))
+    time.sleep(0.1)
+    beeper.tick()
     _bleio.adapter.enabled = True
     print("BLE adapter address:", fmt_addr(_bleio.adapter.address))
     while True:
@@ -348,9 +490,11 @@ def main():
                 screen.show_status("NOT FOUND", GREY)
                 continue
             tracks.clear()
+            beeped.clear()
             run_connection(address)
         except Exception as e:  # keep going on BLE errors; Ctrl-C still stops it
             print("Error:", repr(e))
+            beeper.off()
             screen.show_status("ERROR", RED)
         time.sleep(2)
 
